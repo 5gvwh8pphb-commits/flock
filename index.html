@@ -81,7 +81,7 @@ button { font:inherit; cursor:pointer; }
 // Everything church-related arrives encrypted (data.enc.json). Nothing is
 // readable without the passphrase, which lives only on this phone.
 const KEY_P = "gs.pass", KEY_T = "gs.token", KEY_PEND = "gs.pending", KEY_CACHE = "gs.cache";
-const S = { tab: "f", q: "", view: "list", sel: null, data: null, err: "", salt: null, meta: null };
+const S = { tab: "m", q: "", view: "list", sel: null, data: null, err: "", salt: null, meta: null };
 const $app = document.getElementById("app");
 
 function h(tag, attrs, ...kids) {
@@ -240,11 +240,21 @@ function gate() {
     inp, h("button", { on: { click: go_ } }, "Open"), err);
 }
 
+// Three groups (2026-12-17). Each family/visitor carries grp; older data has none,
+// so a family defaults to a member and a visitor to a visitor.
+const GRP = [["m", "member", "Members"], ["a", "attendee", "Attendees"], ["v", "visitor", "Visitors"]];
+function curTab() { return GRP.some((g) => g[0] === S.tab) ? S.tab : "m"; }
+function pool(tab) {
+  const key = GRP.find((g) => g[0] === tab)[1];
+  const fams = S.data.families.filter((f) => (f.grp || "member") === key).map((f) => ({ kind: "family", it: f }));
+  const vis = S.data.visitors.filter((v) => (v.grp || "visitor") === key).map((v) => ({ kind: "visitor", it: v }));
+  return fams.concat(vis).sort((x, y) => sortKey(x.it.n) < sortKey(y.it.n) ? -1 : 1);
+}
 function list() {
-  const fam = S.tab === "f";
-  const seg = h("div", { class: "seg" },
-    h("button", { class: fam ? "on" : "", on: { click: () => { S.tab = "f"; render(); } } }, "Families " + S.data.families.length),
-    h("button", { class: fam ? "" : "on", on: { click: () => { S.tab = "v"; render(); } } }, "Visitors " + (S.data.visitors.length + pend().length)));
+  const tab = curTab();
+  const seg = h("div", { class: "seg" }, GRP.map(([t, , label]) =>
+    h("button", { class: tab === t ? "on" : "", on: { click: () => { S.tab = t; render(); } } },
+      label + " " + (pool(t).length + (t === "v" ? pend().length : 0)))));
   const search = h("input", { class: "search", type: "search", placeholder: "Search names", value: S.q, "aria-label": "Search names" });
   const body = h("div", {});
   search.addEventListener("input", () => { S.q = search.value; body.replaceChildren(...rows()); });
@@ -260,34 +270,33 @@ function matches(item, q) {
 }
 function rows() {
   const q = S.q.trim();
-  if (S.tab === "f") {
-    const items = S.data.families.filter((f) => matches(f, q)).sort((a, b) => sortKey(a.n) < sortKey(b.n) ? -1 : 1);
-    if (!items.length) return [h("div", { class: "empty", text: "No family matches “" + q + "”." })];
-    const out = []; let last = "";
-    for (const f of items) {
-      const L = f.n[0].toUpperCase();
-      if (L !== last && !q) { out.push(h("div", { class: "ltr", text: L })); last = L; }
-      out.push(h("button", { class: "row", on: { click: () => go("family", f.n) } },
-        h("div", { class: "grow" }, h("div", { class: "nm", text: f.n.split(",")[0] }), h("div", { class: "sub", text: familySub(f) })),
-        f.p ? camSvg() : null, h("span", { class: "chev", text: "›" })));
-    }
-    return out;
-  }
+  const tab = curTab();
   const out = [];
-  const pd = pend().filter((p) => matches({ n: p.rec.header, a: p.rec.adults.map((x) => x.name), c: p.rec.children }, q));
-  for (const p of pd) {
-    out.push(h("div", { class: "row" }, h("div", { class: "grow" },
-      h("div", { class: "nm" }, p.rec.header, h("span", { class: "pill wait", text: p.state === "sent" ? "Waiting for PC" : "Not sent yet" })),
-      h("div", { class: "sub", text: [p.rec.adults.map((x) => x.name).join(", "), p.rec.children].filter(Boolean).join(" · ") }),
-      p.err ? h("div", { class: "sub", style: "color:var(--bad)", text: p.err }) : null)));
+  if (tab === "v") {
+    const pd = pend().filter((p) => matches({ n: p.rec.header, a: p.rec.adults.map((x) => x.name), c: p.rec.children }, q));
+    for (const p of pd) {
+      out.push(h("div", { class: "row" }, h("div", { class: "grow" },
+        h("div", { class: "nm" }, p.rec.header, h("span", { class: "pill wait", text: p.state === "sent" ? "Waiting for PC" : "Not sent yet" })),
+        h("div", { class: "sub", text: [p.rec.adults.map((x) => x.name).join(", "), p.rec.children].filter(Boolean).join(" · ") }),
+        p.err ? h("div", { class: "sub", style: "color:var(--bad)", text: p.err }) : null)));
+    }
   }
-  const items = S.data.visitors.filter((v) => matches(v, q)).sort((a, b) => sortKey(a.n) < sortKey(b.n) ? -1 : 1);
-  for (const v of items) {
-    out.push(h("button", { class: "row", on: { click: () => go("visitor", v.n) } },
-      h("div", { class: "grow" }, h("div", { class: "nm", text: v.n }), h("div", { class: "sub", text: [v.a.join(", "), v.c].filter(Boolean).join(" · ") })),
-      S.data.photos[v.n] ? camSvg() : null, h("span", { class: "chev", text: "›" })));
+  let last = "";
+  for (const { kind, it } of pool(tab).filter((x) => matches(x.it, q))) {
+    if (tab === "m" && !q) {
+      const L = it.n[0].toUpperCase();
+      if (L !== last) { out.push(h("div", { class: "ltr", text: L })); last = L; }
+    }
+    const fam = kind === "family";
+    out.push(h("button", { class: "row", on: { click: () => go(kind, it.n) } },
+      h("div", { class: "grow" }, h("div", { class: "nm", text: fam ? it.n.split(",")[0] : it.n }),
+        h("div", { class: "sub", text: fam ? familySub(it) : [it.a.join(", "), it.c].filter(Boolean).join(" · ") })),
+      (fam ? it.p : S.data.photos[it.n]) ? camSvg() : null, h("span", { class: "chev", text: "›" })));
   }
-  if (!out.length) return [h("div", { class: "empty", text: q ? "No visitor matches “" + q + "”." : "No visitors right now." })];
+  if (!out.length) {
+    const word = { m: "member", a: "attendee", v: "visitor" }[tab];
+    return [h("div", { class: "empty", text: q ? "No " + word + " matches “" + q + "”." : "No " + word + "s right now." })];
+  }
   return out;
 }
 function backBar(label) {
@@ -304,18 +313,20 @@ function section(title, items) {
 }
 function family() {
   const f = S.data.families.find((x) => x.n === S.sel);
-  if (!f) return [backBar("Families"), h("div", { class: "empty", text: "That family isn't in the directory any more." })];
+  const back = GRP.find((g) => g[0] === curTab())[2];
+  if (!f) return [backBar(back), h("div", { class: "empty", text: "That family isn't in the directory any more." })];
   const adults = f.a.map((m) => h("div", { class: "item" }, m.n, m.r ? h("span", { class: "pill role", text: m.r }) : null));
   const kids = f.c ? f.c.split(/,\s*/).map((k) => h("div", { class: "item", text: k })) : [];
   const fam = (f.g || []).map((line) => h("div", { class: "item", text: line.replace(/\s+·\s+/g, " · ") }));
-  return [backBar("Families"), hero(f.n), ...section("ADULTS", adults), ...section("CHILDREN", kids),
+  return [backBar(back), hero(f.n), ...section("ADULTS", adults), ...section("CHILDREN", kids),
     ...section("ADULT CHILDREN AND GRANDCHILDREN", fam), h("div", { style: "height:30px" })];
 }
 function visitor() {
   const v = S.data.visitors.find((x) => x.n === S.sel);
-  if (!v) return [backBar("Visitors"), h("div", { class: "empty", text: "That visitor isn't in the directory any more." })];
+  const back = GRP.find((g) => g[0] === curTab())[2];
+  if (!v) return [backBar(back), h("div", { class: "empty", text: "That visitor isn't in the directory any more." })];
   const kids = v.c ? v.c.split(/,\s*/).map((k) => h("div", { class: "item", text: k })) : [];
-  return [backBar("Visitors"), hero(v.n), ...section("ADULTS", v.a.map((n) => h("div", { class: "item", text: n }))),
+  return [backBar(back), hero(v.n), ...section("ADULTS", v.a.map((n) => h("div", { class: "item", text: n }))),
     ...section("CHILDREN", kids), h("div", { style: "height:30px" })];
 }
 function add() {
